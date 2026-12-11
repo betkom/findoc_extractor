@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from fin_extract.evals.reporter import load_run_result
+from fin_extract.llm.client import ExtractionResult
 
 _DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -61,14 +62,17 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 <body>
 <aside>
   <h1>fin-extract UI</h1>
-  <div class="sub">Local Benchmark Viewer</div>
+  <div class="sub">Benchmark Runs</div>
   <div id="runs-list"></div>
+  <div class="sub" style="margin-top:14px;">Single Extractions</div>
+  <div id="ext-list"></div>
 </aside>
 <main>
   <div id="content"><div class="empty">Select a benchmark run from the sidebar or run <code>fin-extract eval configs/benchmark.yaml</code>.</div></div>
 </main>
 <script>
 let allRuns = [];
+let allExtractions = [];
 let currentRun = null;
 
 function esc(s) {
@@ -76,23 +80,64 @@ function esc(s) {
 }
 
 async function loadRuns() {
-  const res = await fetch('/api/runs');
-  allRuns = await res.json();
+  const [runsRes, extRes] = await Promise.all([fetch('/api/runs'), fetch('/api/extractions')]);
+  allRuns = await runsRes.json();
+  allExtractions = await extRes.json();
+
   const listEl = document.getElementById('runs-list');
   if (!allRuns.length) {
-    listEl.innerHTML = '<div class="sub" style="margin-top:12px;">No runs found yet.</div>';
-    return;
+    listEl.innerHTML = '<div class="sub">No benchmark runs yet.</div>';
+  } else {
+    listEl.innerHTML = allRuns.map(r => `
+      <div class="run-item ${currentRun && currentRun.run_id === r.run_id ? 'active' : ''}" onclick="selectRun('${esc(r.run_id)}')">
+        <div class="rid">${esc(r.run_id)}</div>
+        <div class="rmeta">${esc(r.name)}</div>
+        <div class="rmeta">Top: ${(r.top_score*100).toFixed(1)}% · ${r.records_count} cells · $${r.total_cost_usd.toFixed(4)}</div>
+      </div>
+    `).join('');
   }
-  listEl.innerHTML = allRuns.map(r => `
-    <div class="run-item ${currentRun && currentRun.run_id === r.run_id ? 'active' : ''}" onclick="selectRun('${esc(r.run_id)}')">
-      <div class="rid">${esc(r.run_id)}</div>
-      <div class="rmeta">${esc(r.name)}</div>
-      <div class="rmeta">Top: ${(r.top_score*100).toFixed(1)}% · ${r.records_count} cells · $${r.total_cost_usd.toFixed(4)}</div>
-    </div>
-  `).join('');
+
+  const extEl = document.getElementById('ext-list');
+  if (!allExtractions.length) {
+    extEl.innerHTML = '<div class="sub">No single extractions yet.</div>';
+  } else {
+    extEl.innerHTML = allExtractions.map(e => `
+      <div class="run-item" onclick="selectExtraction('${esc(e.id)}')">
+        <div class="rid">${esc(e.file_name)}</div>
+        <div class="rmeta">${esc(e.schema_name)} · ${esc(e.model)}</div>
+        <div class="rmeta">${e.schema_valid ? '✓ Valid' : '✗ Invalid'} · ${e.invariants_passed}/${e.invariants_total} inv · ${e.latency_ms.toFixed(0)}ms</div>
+      </div>
+    `).join('');
+  }
+
   if (!currentRun && allRuns.length) {
     selectRun(allRuns[0].run_id);
+  } else if (!currentRun && allExtractions.length) {
+    selectExtraction(allExtractions[0].id);
   }
+}
+
+async function selectExtraction(extId) {
+  currentRun = null;
+  const res = await fetch('/api/extractions/' + encodeURIComponent(extId));
+  const ext = await res.json();
+  const invPassed = (ext.invariants || []).filter(c => c.passed).length;
+  document.getElementById('content').innerHTML = `
+    <h1 style="font-size:1.4rem;">Single Extraction: ${esc(ext.source_path.split('/').pop())}</h1>
+    <div class="sub">${esc(ext.schema_name)} · ${esc(ext.model)} · ${esc(ext.prompt_id)} · ${esc(ext.mode)}</div>
+    <div class="kpis" style="margin-top:16px;">
+      <div class="kpi"><div class="klabel">Schema Valid</div><div class="kval">${ext.schema_valid ? '✓ Passed' : '✗ Failed'}</div></div>
+      <div class="kpi"><div class="klabel">Invariants</div><div class="kval">${invPassed}/${(ext.invariants||[]).length}</div></div>
+      <div class="kpi"><div class="klabel">Tool Calls / Turns</div><div class="kval">${(ext.tool_calls||[]).length} / ${ext.turns}</div></div>
+      <div class="kpi"><div class="klabel">Latency / Cost</div><div class="kval">${ext.latency_ms.toFixed(0)} ms · $${ext.cost_usd.toFixed(4)}</div></div>
+    </div>
+    ${ext.validation_error ? `<pre style="color:#fca5a5;">${esc(ext.validation_error)}</pre>` : ''}
+    <h2>Accounting Invariants</h2>
+    <div>${(ext.invariants||[]).map(c => `<span class="badge ${c.passed?'pass':'fail'}" title="${esc(c.message)}">${c.passed?'✓':'✗'} ${esc(c.name)}</span>`).join('') || '<span class="sub">None</span>'}</div>
+    <h2>Extracted JSON</h2>
+    <pre>${esc(JSON.stringify(ext.parsed_data, null, 2))}</pre>
+    ${(ext.tool_calls||[]).length ? `<h2>Tool-Call Trace (${ext.tool_calls.length})</h2><pre>${esc(JSON.stringify(ext.tool_calls, null, 2))}</pre>` : ''}
+  `;
 }
 
 async function selectRun(runId) {
@@ -315,5 +360,40 @@ def create_app(runs_dir: str | Path = "runs") -> FastAPI:
                 }
             )
         return {"run_a": run_a, "run_b": run_b, "rows": rows}
+
+    @app.get("/api/extractions")
+    async def list_extractions() -> list[dict[str, Any]]:
+        ext_dir = base_dir / "extractions"
+        if not ext_dir.exists():
+            return []
+        items: list[dict[str, Any]] = []
+        for f in sorted(ext_dir.glob("*.json"), reverse=True):
+            try:
+                ext = ExtractionResult.model_validate_json(f.read_text(encoding="utf-8"))
+                items.append(
+                    {
+                        "id": f.stem,
+                        "file_name": Path(ext.source_path).name,
+                        "schema_name": ext.schema_name,
+                        "model": ext.model,
+                        "prompt_id": ext.prompt_id,
+                        "mode": ext.mode,
+                        "schema_valid": ext.schema_valid,
+                        "invariants_passed": sum(1 for c in ext.invariants if c.passed),
+                        "invariants_total": len(ext.invariants),
+                        "latency_ms": ext.latency_ms,
+                        "cost_usd": ext.cost_usd,
+                    }
+                )
+            except Exception:
+                continue
+        return items
+
+    @app.get("/api/extractions/{ext_id}")
+    async def get_extraction(ext_id: str) -> dict[str, Any]:
+        target = base_dir / "extractions" / f"{ext_id}.json"
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"Extraction {ext_id!r} not found")
+        return ExtractionResult.model_validate_json(target.read_text(encoding="utf-8")).model_dump()
 
     return app

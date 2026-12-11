@@ -112,3 +112,17 @@ async def test_benchmark_runner_and_web_ui(tmp_path: Path):
     report = tc.get(f"/api/runs/{run_id}/report")
     assert report.status_code == 200
     assert "Model × Prompt Leaderboard" in report.text
+
+    # Verify single extractions endpoint
+    ext_dir = runs_dir / "extractions"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    sample_ext = run_result.records[0].extraction
+    (ext_dir / "20250101_000000_sample.json").write_text(
+        sample_ext.model_dump_json(indent=2), encoding="utf-8"
+    )
+    ext_list = tc.get("/api/extractions")
+    assert ext_list.status_code == 200
+    assert len(ext_list.json()) == 1
+    ext_detail = tc.get("/api/extractions/20250101_000000_sample")
+    assert ext_detail.status_code == 200
+    assert ext_detail.json()["schema_valid"] is True

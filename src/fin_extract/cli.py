@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import urllib.request
 from pathlib import Path
@@ -94,13 +95,14 @@ def cmd_extract(
         "text", "--pdf-mode", help="PDF ingestion mode: text or vision"
     ),
     prompts_dir: Path = typer.Option(Path("prompts"), "--prompts-dir", help="Prompts directory"),
+    runs_dir: Path = typer.Option(Path("runs"), "--runs-dir", help="Runs directory for UI history"),
     no_cache: bool = typer.Option(False, "--no-cache", help="Bypass local response cache"),
     output: Optional[Path] = typer.Option(None, "--output", "-o", help="Write full JSON result to file"),
 ) -> None:
     """Extract structured financial data from a single document."""
     doc = ingest_document(file, pdf_mode=pdf_mode)
     prompt_tpl = load_prompt(prompt, prompts_dir=prompts_dir)
-    cache = ResponseCache()
+    cache = ResponseCache(runs_dir / ".cache")
 
     result = asyncio.run(
         extract_document(
@@ -114,6 +116,13 @@ def cmd_extract(
         )
     )
 
+    # Persist to runs/extractions/ so single extractions show up in `fin-extract ui`
+    ext_dir = runs_dir / "extractions"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    ext_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S") + f"_{file.stem}"
+    ext_path = ext_dir / f"{ext_id}.json"
+    ext_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(result.model_dump_json(indent=2), encoding="utf-8")
@@ -125,7 +134,8 @@ def cmd_extract(
     console.print(
         f"\n[dim]Valid: {result.schema_valid} | Invariants: {passed_inv}/{len(result.invariants)} | "
         f"Turns: {result.turns} | Tools: {len(result.tool_calls)} | "
-        f"Latency: {result.latency_ms:.0f}ms | Cost: ${result.cost_usd:.4f} | Cached: {result.cached}[/dim]"
+        f"Latency: {result.latency_ms:.0f}ms | Cost: ${result.cost_usd:.4f} | Cached: {result.cached} | "
+        f"Saved for UI: {ext_path}[/dim]"
     )
 
 
