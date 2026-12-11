@@ -1,0 +1,48 @@
+[project]
+name = "fin-extract"
+version = "0.1.0"
+description = "Financial document extraction and LLM evaluation/benchmarking CLI and Web UI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9.0",
+    "typer>=0.12.0",
+    "rich>=13.9.0",
+    "openai>=1.60.0",
+    "pyyaml>=6.0.2",
+    "jinja2>=3.1.4",
+    "openpyxl>=3.1.5",
+    "pdfplumber>=0.11.4",
+    "python-dotenv>=1.0.1",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+]
+
+[project.scripts]
+fin-extract = "fin_extract.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.27.0",
+    "fpdf2>=2.8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fin_extract"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv]
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
+
