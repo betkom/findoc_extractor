@@ -1,0 +1,27 @@
+name: "Free-Tier Financial Extraction Benchmark"
+dataset_manifest: "data/eval_set/manifest.json"
+prompts_dir: "prompts"
+runs_dir: "runs"
+
+# Uncomment whichever free providers you have configured in .env (or local Ollama):
+models:
+  - "gemini/gemini-2.5-flash"                              # Free via Google AI Studio (GEMINI_API_KEY)
+  - "groq/llama-3.3-70b-versatile"                         # Free tier via Groq (GROQ_API_KEY)
+  - "openrouter/meta-llama/llama-3.3-70b-instruct:free"    # Free via OpenRouter (OPENROUTER_API_KEY)
+  # - "ollama/qwen2.5:7b"                                  # 100% free & local (requires Ollama installed)
+
+prompts:
+  - "v1_zero_shot"
+  - "v2_accounting_rules"
+
+modes:
+  - "single_shot"
+  - "tool_assisted"
+
+pdf_modes:
+  - "text"
+
+# Lower concurrency helps stay within free-tier RPM limits
+concurrency: 2
+use_cache: true
+max_turns: 5

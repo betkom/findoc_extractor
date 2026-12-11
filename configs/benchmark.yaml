@@ -1,0 +1,24 @@
+name: "Financial Extraction Benchmark (P&L, Balance Sheet, Statements)"
+dataset_manifest: "data/eval_set/manifest.json"
+prompts_dir: "prompts"
+runs_dir: "runs"
+
+models:
+  - "openai/gpt-4o-mini"
+  - "gemini/gemini-2.5-flash"
+  - "ollama/qwen2.5:14b"
+
+prompts:
+  - "v1_zero_shot"
+  - "v2_accounting_rules"
+
+modes:
+  - "single_shot"
+  - "tool_assisted"
+
+pdf_modes:
+  - "text"
+
+concurrency: 4
+use_cache: true
+max_turns: 5
