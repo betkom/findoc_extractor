@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import urllib.request
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -11,6 +12,7 @@ import typer
 import uvicorn
 from dotenv import load_dotenv
 from rich.console import Console
+from rich.table import Table
 
 from fin_extract.evals.reporter import (
     load_run_result,
@@ -40,6 +42,43 @@ def cmd_schemas() -> None:
     """List available financial extraction schemas."""
     for name in list_schemas():
         console.print(f"- [cyan]{name}[/cyan]")
+
+
+@app.command("free-models")
+def cmd_free_models(
+    tools_only: bool = typer.Option(
+        False, "--tools-only", help="Show only free models that support tool calling"
+    ),
+    limit: int = typer.Option(25, "--limit", "-n", help="Max models to display"),
+) -> None:
+    """List currently available :free models on OpenRouter (no API key needed)."""
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/v1/models",
+        headers={"User-Agent": "fin-extract/0.1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+
+    models = [
+        m for m in payload.get("data", []) if str(m.get("id", "")).endswith(":free")
+    ]
+    if tools_only:
+        models = [
+            m for m in models if "tools" in (m.get("supported_parameters") or [])
+        ]
+
+    table = Table(title=f"OpenRouter :free Models ({len(models)} found)")
+    table.add_column("Model ID (for fin-extract)", style="cyan")
+    table.add_column("Context", justify="right")
+    table.add_column("Tools", justify="center")
+    for m in models[:limit]:
+        has_tools = "tools" in (m.get("supported_parameters") or [])
+        table.add_row(
+            f"openrouter/{m['id']}",
+            str(m.get("context_length") or "—"),
+            "✓" if has_tools else "—",
+        )
+    console.print(table)
 
 
 @app.command("extract")

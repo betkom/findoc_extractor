@@ -6,6 +6,7 @@ third-party wrapper libraries (each provider uses its official OpenAI-compatible
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, RateLimitError
 from pydantic import BaseModel, Field
 
 from fin_extract.ingestion.models import IngestedDocument
@@ -211,9 +212,15 @@ class ResponseCache:
 class LLMClient:
     """Direct async OpenAI-compatible client for OpenAI, Gemini, Groq, OpenRouter, and Ollama."""
 
-    def __init__(self, temperature: float = 0.0, timeout: float = 120.0) -> None:
+    def __init__(
+        self,
+        temperature: float = 0.0,
+        timeout: float = 120.0,
+        max_retries: int = 3,
+    ) -> None:
         self.temperature = temperature
         self.timeout = timeout
+        self.max_retries = max_retries
 
     async def complete(
         self,
@@ -223,7 +230,13 @@ class LLMClient:
         response_format: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         api_model, api_key, base_url = _resolve_provider(model)
-        client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=self.timeout)
+        headers = {"X-Title": "fin-extract"} if model.startswith("openrouter/") else None
+        client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=self.timeout,
+            default_headers=headers,
+        )
 
         kwargs: dict[str, Any] = {
             "model": api_model,
@@ -237,7 +250,16 @@ class LLMClient:
             kwargs["response_format"] = response_format
 
         try:
-            response = await client.chat.completions.create(**kwargs)
+            response = None
+            for attempt in range(self.max_retries + 1):
+                try:
+                    response = await client.chat.completions.create(**kwargs)
+                    break
+                except RateLimitError:
+                    if attempt >= self.max_retries:
+                        raise
+                    await asyncio.sleep(2.0 * (2**attempt))
+            assert response is not None
         finally:
             await client.close()
 
