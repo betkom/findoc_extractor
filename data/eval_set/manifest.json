@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "bank_csv_jan2025",
+      "name": "Northstar Bank Statement (CSV)",
+      "schema": "bank_statement",
+      "document": "samples/jan_2025_bank_statement.csv",
+      "expected": "expected/jan_2025_bank_statement.json",
+      "tags": ["csv", "bank_statement"]
+    },
+    {
+      "id": "bs_xlsx_fy2025",
+      "name": "Acme Balance Sheet FY2025 (XLSX)",
+      "schema": "balance_sheet",
+      "document": "samples/fy2025_balance_sheet.xlsx",
+      "expected": "expected/fy2025_balance_sheet.json",
+      "tags": ["xlsx", "balance_sheet"]
+    },
+    {
+      "id": "pnl_pdf_q4_2025",
+      "name": "Acme Q4 2025 P&L (PDF)",
+      "schema": "pnl",
+      "document": "samples/q4_2025_pnl.pdf",
+      "expected": "expected/q4_2025_pnl.json",
+      "tags": ["pdf", "pnl"]
+    }
+  ]
+}

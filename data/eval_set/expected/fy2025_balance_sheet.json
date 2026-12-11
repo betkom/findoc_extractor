@@ -1,0 +1,33 @@
+{
+  "currency": "USD",
+  "entity_name": "Acme Analytics Inc.",
+  "as_of_date": "2025-12-31",
+  "unit_scale": "thousands",
+  "current_assets": [
+    {"label": "Cash and Cash Equivalents", "amount": "1450"},
+    {"label": "Accounts Receivable", "amount": "620"},
+    {"label": "Prepaid Expenses", "amount": "130"}
+  ],
+  "total_current_assets": "2200",
+  "non_current_assets": [
+    {"label": "Property and Equipment", "amount": "850"},
+    {"label": "Intangible Assets", "amount": "450"}
+  ],
+  "total_non_current_assets": "1300",
+  "total_assets": "3500",
+  "current_liabilities": [
+    {"label": "Accounts Payable", "amount": "380"},
+    {"label": "Deferred Revenue", "amount": "520"}
+  ],
+  "total_current_liabilities": "900",
+  "non_current_liabilities": [
+    {"label": "Long-Term Debt", "amount": "700"}
+  ],
+  "total_non_current_liabilities": "700",
+  "total_liabilities": "1600",
+  "equity_items": [
+    {"label": "Common Stock", "amount": "500"},
+    {"label": "Retained Earnings", "amount": "1400"}
+  ],
+  "total_equity": "1900"
+}

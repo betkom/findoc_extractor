@@ -1,0 +1,48 @@
+{
+  "currency": "USD",
+  "institution": "Northstar Business Bank",
+  "account_name": "Operating Checking",
+  "account_number_last4": "4821",
+  "statement_type": "bank",
+  "period_start": "2025-01-01",
+  "period_end": "2025-01-31",
+  "opening_balance": "12500.00",
+  "closing_balance": "17850.50",
+  "transactions": [
+    {
+      "date": "2025-01-03",
+      "description": "Stripe Payout #1042",
+      "amount": "8400.00",
+      "direction": "credit",
+      "running_balance": "20900.00"
+    },
+    {
+      "date": "2025-01-08",
+      "description": "AWS Cloud Services",
+      "amount": "-1249.50",
+      "direction": "debit",
+      "running_balance": "19650.50"
+    },
+    {
+      "date": "2025-01-15",
+      "description": "Gusto Payroll",
+      "amount": "-4200.00",
+      "direction": "debit",
+      "running_balance": "15450.50"
+    },
+    {
+      "date": "2025-01-22",
+      "description": "Enterprise Invoice #889",
+      "amount": "3100.00",
+      "direction": "credit",
+      "running_balance": "18550.50"
+    },
+    {
+      "date": "2025-01-28",
+      "description": "Office Lease Payment",
+      "amount": "-700.00",
+      "direction": "debit",
+      "running_balance": "17850.50"
+    }
+  ]
+}

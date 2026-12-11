@@ -1,0 +1,13 @@
+Institution,Northstar Business Bank
+Account,Operating Checking (...4821)
+Statement Period,2025-01-01 to 2025-01-31
+Currency,USD
+Opening Balance,12500.00
+Closing Balance,17850.50
+
+Date,Description,Amount,Direction,Running Balance
+2025-01-03,Stripe Payout #1042,8400.00,credit,20900.00
+2025-01-08,AWS Cloud Services,-1249.50,debit,19650.50
+2025-01-15,Gusto Payroll,-4200.00,debit,15450.50
+2025-01-22,Enterprise Invoice #889,3100.00,credit,18550.50
+2025-01-28,Office Lease Payment,-700.00,debit,17850.50
