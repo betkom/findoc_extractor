@@ -141,9 +141,12 @@ async def run_benchmark(
     config: BenchmarkConfig,
     client: LLMClient | None = None,
     save_outputs: bool = True,
+    cases_override: list[EvalCase] | None = None,
 ) -> tuple[EvalRunResult, Path | None]:
     """Execute the full benchmark matrix and optionally persist JSON + HTML outputs."""
-    cases = load_dataset(config.dataset_manifest)
+    cases = cases_override if cases_override is not None else load_dataset(config.dataset_manifest)
+    if not cases:
+        raise ValueError("No evaluation cases to run.")
     prompts = [load_prompt(p, prompts_dir=config.prompts_dir) for p in config.prompts]
     cache = ResponseCache(Path(config.runs_dir) / ".cache")
     llm = client or LLMClient()

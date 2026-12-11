@@ -225,6 +225,9 @@ def score_extraction(
 
     if not schema_valid:
         overall = 0.0
+    elif not expected:
+        # Reference-free (unlabeled) scoring: rely on schema validity + accounting invariants
+        overall = invariant_pass_rate
     else:
         overall = 0.40 * scalar_accuracy + 0.40 * list_f1 + 0.20 * invariant_pass_rate
 

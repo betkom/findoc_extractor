@@ -126,3 +126,36 @@ async def test_benchmark_runner_and_web_ui(tmp_path: Path):
     ext_detail = tc.get("/api/extractions/20250101_000000_sample")
     assert ext_detail.status_code == 200
     assert ext_detail.json()["schema_valid"] is True
+
+
+@pytest.mark.asyncio
+async def test_single_unlabeled_file_benchmark(tmp_path: Path):
+    from fin_extract.evals.dataset import EvalCase
+
+    cfg = BenchmarkConfig(
+        name="Single Unlabeled File",
+        dataset_manifest=str(ROOT / "data" / "eval_set" / "manifest.json"),
+        prompts_dir=str(ROOT / "prompts"),
+        runs_dir=str(tmp_path / "runs"),
+        models=["gemini/gemini-2.5-flash", "ollama/qwen2.5:14b"],
+        prompts=["v1_zero_shot"],
+        modes=["single_shot"],
+        pdf_modes=["text"],
+        use_cache=False,
+    )
+    single_case = EvalCase(
+        id="adhoc_pnl",
+        name="q4_2025_pnl.pdf (unlabeled)",
+        schema_name="pnl",
+        document_path=str(ROOT / "data" / "eval_set" / "samples" / "q4_2025_pnl.pdf"),
+        expected_path="",
+        expected_data={},
+    )
+    run_result, _ = await run_benchmark(
+        cfg, client=_MockMatrixClient(), save_outputs=False, cases_override=[single_case]
+    )
+    assert len(run_result.records) == 2
+    # Gemini passes all invariants (1.0), Ollama breaks net_income invariant (<1.0)
+    assert run_result.leaderboard[0].model == "gemini/gemini-2.5-flash"
+    assert run_result.leaderboard[0].overall_score == 1.0
+    assert run_result.leaderboard[1].overall_score < 1.0

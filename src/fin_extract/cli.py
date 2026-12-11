@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 from rich.console import Console
 from rich.table import Table
 
+from fin_extract.evals.dataset import EvalCase, load_dataset
 from fin_extract.evals.reporter import (
     load_run_result,
     print_leaderboard,
@@ -142,15 +143,47 @@ def cmd_extract(
 @app.command("eval")
 def cmd_eval(
     config: Path = typer.Argument(Path("configs/benchmark.yaml"), exists=True, help="Benchmark YAML config"),
+    case: Optional[str] = typer.Option(
+        None, "--case", "-c", help="Run only a single case ID from the dataset manifest"
+    ),
+    file: Optional[Path] = typer.Option(
+        None, "--file", "-f", exists=True, help="Benchmark a single ad-hoc file (CSV/XLSX/PDF) without expected JSON"
+    ),
+    schema: Optional[str] = typer.Option(
+        None, "--schema", "-s", help="Schema for --file (pnl, balance_sheet, or bank_statement)"
+    ),
 ) -> None:
     """Run a multi-model, multi-prompt benchmark matrix and generate reports."""
     cfg = load_benchmark_config(config)
+    cases_override: list[EvalCase] | None = None
+
+    if file is not None:
+        if not schema:
+            raise typer.BadParameter("--schema is required when using --file")
+        cases_override = [
+            EvalCase(
+                id=file.stem,
+                name=f"{file.name} (unlabeled)",
+                schema_name=schema,
+                document_path=str(file.resolve()),
+                expected_path="",
+                expected_data={},
+            )
+        ]
+    elif case is not None:
+        all_cases = load_dataset(cfg.dataset_manifest)
+        matched = [c for c in all_cases if c.id == case]
+        if not matched:
+            valid = ", ".join(c.id for c in all_cases)
+            raise typer.BadParameter(f"Case {case!r} not found. Available: {valid}")
+        cases_override = matched
+
     console.print(
         f"[bold]Running benchmark:[/bold] {cfg.name}\n"
         f"Models: {', '.join(cfg.models)}\n"
         f"Prompts: {', '.join(cfg.prompts)} | Modes: {', '.join(cfg.modes)}"
     )
-    run_result, run_dir = asyncio.run(run_benchmark(cfg))
+    run_result, run_dir = asyncio.run(run_benchmark(cfg, cases_override=cases_override))
     print_leaderboard(run_result, console=console)
     if run_dir:
         console.print(f"\n[green]Saved JSON:[/green] {run_dir / 'results.json'}")
