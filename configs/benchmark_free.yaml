@@ -6,8 +6,9 @@ runs_dir: "runs"
 # Requires OPENROUTER_API_KEY in .env (free account at https://openrouter.ai/keys)
 # Tip: run `uv run fin-extract free-models --tools-only` to see live :free model IDs
 models:
-  - "openrouter/meta-llama/llama-3.3-70b-instruct:free"
-  - "openrouter/google/gemma-3-27b-it:free"
+  - "openrouter/meta/muse-ember-1.1:free"
+  - "openrouter/x-ai/grok-4.1-fast:free"
+  - "openrouter/google/gemma-4-26b-a4b-it:free"
 
 prompts:
   - "v1_zero_shot"
