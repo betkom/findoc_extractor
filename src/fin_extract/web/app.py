@@ -1,0 +1,319 @@
+"""FastAPI local Web UI for browsing fin-extract eval runs, diffs, and tool traces."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse
+
+from fin_extract.evals.reporter import load_run_result
+
+_DASHBOARD_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>fin-extract — Eval &amp; Benchmark Viewer</title>
+<style>
+  :root { --bg:#0d1017; --panel:#151924; --panel2:#1b2030; --border:#272e40; --text:#e8ecf4; --muted:#95a0b5; --accent:#5b8cff; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); display:flex; min-height:100vh; }
+  aside { width:270px; background:var(--panel); border-right:1px solid var(--border); padding:20px 14px; display:flex; flex-direction:column; gap:10px; }
+  main { flex:1; padding:24px 28px; overflow:auto; }
+  h1 { font-size:1.1rem; margin:0 0 4px; display:flex; align-items:center; gap:8px; }
+  h2 { font-size:1.1rem; margin:22px 0 10px; }
+  .sub { color:var(--muted); font-size:0.82rem; }
+  .run-item { padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--panel2); cursor:pointer; transition:border-color .15s; }
+  .run-item:hover, .run-item.active { border-color:var(--accent); }
+  .run-item .rid { font-weight:600; font-size:0.88rem; }
+  .run-item .rmeta { font-size:0.76rem; color:var(--muted); margin-top:3px; }
+  .toolbar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:16px; }
+  select, input, button { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:7px 10px; font-size:0.85rem; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; cursor:pointer; font-weight:600; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:18px; }
+  .kpi { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
+  .kpi .klabel { font-size:0.75rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .kval { font-size:1.15rem; font-weight:600; margin-top:4px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--border); border-radius:10px; overflow:hidden; font-size:0.85rem; }
+  th, td { padding:9px 11px; border-bottom:1px solid var(--border); text-align:left; }
+  th { background:var(--panel2); color:var(--muted); font-weight:600; }
+  .bar-wrap { display:flex; align-items:center; gap:8px; min-width:105px; }
+  .bar { height:7px; background:var(--accent); border-radius:4px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; background:#23293c; font-size:0.76rem; }
+  .pill.tool { background:#1d3357; color:#8bb8ff; }
+  details.rec { background:var(--panel); border:1px solid var(--border); border-radius:10px; margin-bottom:10px; }
+  details.rec summary { padding:11px 14px; cursor:pointer; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .rec-body { padding:0 14px 14px; border-top:1px solid var(--border); }
+  .chip { padding:2px 8px; border-radius:6px; font-weight:700; font-size:0.8rem; }
+  .chip.ok { background:rgba(34,197,94,.18); color:var(--ok); }
+  .chip.warn { background:rgba(245,158,11,.18); color:var(--warn); }
+  .chip.bad { background:rgba(239,68,68,.18); color:var(--bad); }
+  tr.mismatch td { background:rgba(239,68,68,.09); }
+  .badge { display:inline-block; margin:4px 6px 0 0; padding:3px 8px; border-radius:6px; font-size:0.75rem; }
+  .badge.pass { background:rgba(34,197,94,.15); color:var(--ok); }
+  .badge.fail { background:rgba(239,68,68,.18); color:var(--bad); }
+  pre { background:#090b10; padding:10px; border-radius:8px; overflow:auto; font-size:0.77rem; color:#cbd5e1; }
+  .empty { padding:40px; text-align:center; color:var(--muted); border:1px dashed var(--border); border-radius:12px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>fin-extract UI</h1>
+  <div class="sub">Local Benchmark Viewer</div>
+  <div id="runs-list"></div>
+</aside>
+<main>
+  <div id="content"><div class="empty">Select a benchmark run from the sidebar or run <code>fin-extract eval configs/benchmark.yaml</code>.</div></div>
+</main>
+<script>
+let allRuns = [];
+let currentRun = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function loadRuns() {
+  const res = await fetch('/api/runs');
+  allRuns = await res.json();
+  const listEl = document.getElementById('runs-list');
+  if (!allRuns.length) {
+    listEl.innerHTML = '<div class="sub" style="margin-top:12px;">No runs found yet.</div>';
+    return;
+  }
+  listEl.innerHTML = allRuns.map(r => `
+    <div class="run-item ${currentRun && currentRun.run_id === r.run_id ? 'active' : ''}" onclick="selectRun('${esc(r.run_id)}')">
+      <div class="rid">${esc(r.run_id)}</div>
+      <div class="rmeta">${esc(r.name)}</div>
+      <div class="rmeta">Top: ${(r.top_score*100).toFixed(1)}% · ${r.records_count} cells · $${r.total_cost_usd.toFixed(4)}</div>
+    </div>
+  `).join('');
+  if (!currentRun && allRuns.length) {
+    selectRun(allRuns[0].run_id);
+  }
+}
+
+async function selectRun(runId) {
+  const res = await fetch('/api/runs/' + encodeURIComponent(runId));
+  currentRun = await res.json();
+  document.querySelectorAll('.run-item').forEach(el => {
+    el.classList.toggle('active', el.querySelector('.rid').textContent === runId);
+  });
+  renderRun(currentRun);
+}
+
+function renderRun(run) {
+  const best = run.leaderboard[0];
+  const totalCost = run.leaderboard.reduce((a, b) => a + b.total_cost_usd, 0);
+  const avgLat = run.leaderboard.length ? run.leaderboard.reduce((a, b) => a + b.avg_latency_ms, 0) / run.leaderboard.length : 0;
+  const schemas = [...new Set(run.records.map(r => r.schema_name))];
+  const models = [...new Set(run.records.map(r => r.extraction.model))];
+
+  const compareOpts = allRuns.filter(r => r.run_id !== run.run_id)
+    .map(r => `<option value="${esc(r.run_id)}">${esc(r.run_id)} (${(r.top_score*100).toFixed(1)}%)</option>`).join('');
+
+  document.getElementById('content').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h1 style="font-size:1.4rem;">${esc(run.name)}</h1>
+        <div class="sub">Run <code>${esc(run.run_id)}</code> · ${esc(run.created_at)}</div>
+      </div>
+      <div class="toolbar" style="margin:0;">
+        ${compareOpts ? `<select id="cmp-select"><option value="">Compare with run...</option>${compareOpts}</select><button class="primary" onclick="runCompare()">Compare</button>` : ''}
+        <a href="/api/runs/${esc(run.run_id)}/report" target="_blank"><button>Open Static HTML</button></a>
+      </div>
+    </div>
+
+    <div id="compare-box" style="margin-top:14px;"></div>
+
+    <div class="kpis" style="margin-top:16px;">
+      <div class="kpi"><div class="klabel">Top Combo</div><div class="kval">${best ? esc(best.model) + ' (' + (best.overall_score*100).toFixed(1) + '%)' : 'N/A'}</div></div>
+      <div class="kpi"><div class="klabel">Evaluated Cells</div><div class="kval">${run.records.length}</div></div>
+      <div class="kpi"><div class="klabel">Total Cost</div><div class="kval">$${totalCost.toFixed(4)}</div></div>
+      <div class="kpi"><div class="klabel">Mean Latency</div><div class="kval">${avgLat.toFixed(0)} ms</div></div>
+    </div>
+
+    <h2>Model × Prompt Leaderboard</h2>
+    <table>
+      <thead><tr><th>Model</th><th>Prompt</th><th>Mode</th><th>PDF</th><th>Overall</th><th>Valid</th><th>Scalar</th><th>List F1</th><th>Invariants</th><th>Tools</th><th>Avg ms</th><th>Cost</th></tr></thead>
+      <tbody>
+        ${run.leaderboard.map(r => `
+          <tr>
+            <td><strong>${esc(r.model)}</strong></td>
+            <td><span class="pill">${esc(r.prompt_id)}</span></td>
+            <td><span class="pill ${r.mode === 'tool_assisted' ? 'tool' : ''}">${esc(r.mode)}</span></td>
+            <td>${esc(r.pdf_mode)}</td>
+            <td><div class="bar-wrap"><div class="bar" style="width:${(r.overall_score*100).toFixed(1)}%"></div><span>${(r.overall_score*100).toFixed(1)}%</span></div></td>
+            <td>${(r.schema_valid_rate*100).toFixed(0)}%</td>
+            <td>${(r.scalar_accuracy*100).toFixed(1)}%</td>
+            <td>${(r.list_f1*100).toFixed(1)}%</td>
+            <td>${(r.invariant_pass_rate*100).toFixed(1)}%</td>
+            <td>${r.avg_tool_calls.toFixed(1)}</td>
+            <td>${r.avg_latency_ms.toFixed(0)}</td>
+            <td>$${r.total_cost_usd.toFixed(4)}</td>
+          </tr>`).join('')}
+      </tbody>
+    </table>
+
+    <h2>Document Diffs &amp; Tool Traces</h2>
+    <div class="toolbar">
+      <select id="f-schema" onchange="renderRecords()"><option value="">All Schemas</option>${schemas.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
+      <select id="f-model" onchange="renderRecords()"><option value="">All Models</option>${models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select>
+      <label class="sub"><input type="checkbox" id="f-fail" onchange="renderRecords()" /> Failures only (&lt;100%)</label>
+    </div>
+    <div id="records-box"></div>
+  `;
+  renderRecords();
+}
+
+function renderRecords() {
+  if (!currentRun) return;
+  const fSchema = document.getElementById('f-schema').value;
+  const fModel = document.getElementById('f-model').value;
+  const fFail = document.getElementById('f-fail').checked;
+
+  const filtered = currentRun.records.filter(r =>
+    (!fSchema || r.schema_name === fSchema) &&
+    (!fModel || r.extraction.model === fModel) &&
+    (!fFail || r.score.overall_score < 0.999)
+  );
+
+  document.getElementById('records-box').innerHTML = filtered.map(rec => {
+    const cls = rec.score.overall_score >= 0.9 ? 'ok' : (rec.score.overall_score >= 0.6 ? 'warn' : 'bad');
+    return `
+      <details class="rec">
+        <summary>
+          <span class="chip ${cls}">${(rec.score.overall_score*100).toFixed(1)}%</span>
+          <strong>${esc(rec.case_name)}</strong>
+          <span class="sub">${esc(rec.schema_name)} · ${esc(rec.extraction.model)} · ${esc(rec.extraction.prompt_id)} · ${esc(rec.extraction.mode)} · ${rec.extraction.latency_ms.toFixed(0)}ms · ${rec.extraction.tool_calls.length} tools</span>
+        </summary>
+        <div class="rec-body">
+          ${rec.extraction.validation_error ? `<pre style="color:#fca5a5;">${esc(rec.extraction.validation_error)}</pre>` : ''}
+          <div>${rec.score.invariants.map(c => `<span class="badge ${c.passed?'pass':'fail'}" title="${esc(c.message)}">${c.passed?'✓':'✗'} ${esc(c.name)}</span>`).join('')}</div>
+          <h4 style="color:var(--muted);margin:12px 0 6px;">Scalar Field Diffs</h4>
+          <table>
+            <thead><tr><th>Field</th><th>Expected</th><th>Predicted</th><th>Reason</th></tr></thead>
+            <tbody>${rec.score.field_diffs.map(d => `<tr class="${d.matched?'':'mismatch'}"><td>${esc(d.field)}</td><td><code>${esc(d.expected)}</code></td><td><code>${esc(d.actual)}</code></td><td>${esc(d.reason)}</td></tr>`).join('')}</tbody>
+          </table>
+          ${rec.score.list_metrics.length ? `
+          <h4 style="color:var(--muted);margin:12px 0 6px;">Line Items / Transactions</h4>
+          <table>
+            <thead><tr><th>Field</th><th>Matched</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+            <tbody>${rec.score.list_metrics.map(m => `<tr><td>${esc(m.field)}</td><td>${m.matched_count}/${m.expected_count} (pred ${m.predicted_count})</td><td>${(m.precision*100).toFixed(1)}%</td><td>${(m.recall*100).toFixed(1)}%</td><td><strong>${(m.f1*100).toFixed(1)}%</strong></td></tr>`).join('')}</tbody>
+          </table>` : ''}
+          ${rec.extraction.tool_calls.length ? `<details style="margin-top:10px;"><summary class="sub">Tool-Call Trace (${rec.extraction.tool_calls.length})</summary><pre>${esc(JSON.stringify(rec.extraction.tool_calls, null, 2))}</pre></details>` : ''}
+        </div>
+      </details>`;
+  }).join('') || '<div class="empty">No matching records.</div>';
+}
+
+async function runCompare() {
+  const other = document.getElementById('cmp-select').value;
+  if (!other || !currentRun) return;
+  const res = await fetch(`/api/compare?run_a=${encodeURIComponent(other)}&run_b=${encodeURIComponent(currentRun.run_id)}`);
+  const data = await res.json();
+  document.getElementById('compare-box').innerHTML = `
+    <h2>Comparison: ${esc(data.run_a)} → ${esc(data.run_b)}</h2>
+    <table>
+      <thead><tr><th>Model / Prompt / Mode</th><th>Score A</th><th>Score B</th><th>Delta</th><th>Latency Δ</th><th>Cost Δ</th></tr></thead>
+      <tbody>${data.rows.map(r => `
+        <tr>
+          <td>${esc(r.label)}</td>
+          <td>${r.score_a !== null ? (r.score_a*100).toFixed(1)+'%' : '—'}</td>
+          <td>${r.score_b !== null ? (r.score_b*100).toFixed(1)+'%' : '—'}</td>
+          <td style="color:${r.score_delta >= 0 ? 'var(--ok)' : 'var(--bad)'};font-weight:600;">${r.score_delta !== null ? (r.score_delta*100 >= 0 ? '+' : '') + (r.score_delta*100).toFixed(1)+'%' : '—'}</td>
+          <td>${r.latency_delta_ms !== null ? (r.latency_delta_ms >= 0 ? '+' : '') + r.latency_delta_ms.toFixed(0)+' ms' : '—'}</td>
+          <td>${r.cost_delta_usd !== null ? (r.cost_delta_usd >= 0 ? '+' : '') + '$'+r.cost_delta_usd.toFixed(4) : '—'}</td>
+        </tr>`).join('')}</tbody>
+    </table>`;
+}
+
+loadRuns();
+</script>
+</body>
+</html>
+"""
+
+
+def create_app(runs_dir: str | Path = "runs") -> FastAPI:
+    """Create the FastAPI app serving the local fin-extract eval viewer."""
+    base_dir = Path(runs_dir)
+    app = FastAPI(title="fin-extract Web UI", version="0.1.0")
+
+    @app.get("/", response_class=HTMLResponse)
+    async def index() -> str:
+        return _DASHBOARD_HTML
+
+    @app.get("/api/runs")
+    async def list_runs() -> list[dict[str, Any]]:
+        if not base_dir.exists():
+            return []
+        summaries: list[dict[str, Any]] = []
+        for child in sorted(base_dir.iterdir(), reverse=True):
+            res_file = child / "results.json"
+            if not child.is_dir() or not res_file.exists():
+                continue
+            try:
+                run = load_run_result(res_file)
+                top = run.leaderboard[0].overall_score if run.leaderboard else 0.0
+                total_cost = sum(r.total_cost_usd for r in run.leaderboard)
+                summaries.append(
+                    {
+                        "run_id": run.run_id,
+                        "name": run.name,
+                        "created_at": run.created_at,
+                        "top_score": top,
+                        "total_cost_usd": round(total_cost, 6),
+                        "records_count": len(run.records),
+                    }
+                )
+            except Exception:
+                continue
+        return summaries
+
+    @app.get("/api/runs/{run_id}")
+    async def get_run(run_id: str) -> dict[str, Any]:
+        res_file = base_dir / run_id / "results.json"
+        if not res_file.exists():
+            raise HTTPException(status_code=404, detail=f"Run {run_id!r} not found")
+        return load_run_result(res_file).model_dump()
+
+    @app.get("/api/runs/{run_id}/report", response_class=HTMLResponse)
+    async def get_static_report(run_id: str) -> str:
+        report_file = base_dir / run_id / "report.html"
+        if not report_file.exists():
+            raise HTTPException(status_code=404, detail=f"HTML report for {run_id!r} not found")
+        return report_file.read_text(encoding="utf-8")
+
+    @app.get("/api/compare")
+    async def compare_runs(
+        run_a: str = Query(...),
+        run_b: str = Query(...),
+    ) -> dict[str, Any]:
+        file_a = base_dir / run_a / "results.json"
+        file_b = base_dir / run_b / "results.json"
+        if not file_a.exists() or not file_b.exists():
+            raise HTTPException(status_code=404, detail="One or both run IDs not found")
+
+        ra = load_run_result(file_a)
+        rb = load_run_result(file_b)
+        map_a = {(r.model, r.prompt_id, r.mode, r.pdf_mode): r for r in ra.leaderboard}
+        map_b = {(r.model, r.prompt_id, r.mode, r.pdf_mode): r for r in rb.leaderboard}
+        rows = []
+        for key in sorted(set(map_a) | set(map_b)):
+            a, b = map_a.get(key), map_b.get(key)
+            rows.append(
+                {
+                    "label": f"{key[0]} | {key[1]} | {key[2]} ({key[3]})",
+                    "score_a": a.overall_score if a else None,
+                    "score_b": b.overall_score if b else None,
+                    "score_delta": round(b.overall_score - a.overall_score, 4) if (a and b) else None,
+                    "latency_delta_ms": round(b.avg_latency_ms - a.avg_latency_ms, 2) if (a and b) else None,
+                    "cost_delta_usd": round(b.total_cost_usd - a.total_cost_usd, 6) if (a and b) else None,
+                }
+            )
+        return {"run_a": run_a, "run_b": run_b, "rows": rows}
+
+    return app

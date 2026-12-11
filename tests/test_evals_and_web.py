@@ -1,0 +1,114 @@
+"""Tests for eval metrics, benchmark runner, HTML report, and FastAPI Web UI."""
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fin_extract.evals.metrics import score_extraction
+from fin_extract.evals.runner import BenchmarkConfig, run_benchmark
+from fin_extract.schemas.registry import get_schema
+from fin_extract.web.app import create_app
+
+ROOT = Path(__file__).resolve().parent.parent
+EXPECTED = ROOT / "data" / "eval_set" / "expected"
+
+
+def test_score_extraction_unordered_list_and_numeric_tolerance():
+    expected = json.loads((EXPECTED / "q4_2025_pnl.json").read_text())
+    predicted = json.loads(json.dumps(expected))
+    # Reverse revenue items and introduce tiny rounding difference within 0.01
+    predicted["revenue_items"] = list(reversed(predicted["revenue_items"]))
+    predicted["net_income"] = "210.005"
+
+    model = get_schema("pnl").model_validate(predicted)
+    score = score_extraction(
+        case_id="pnl_pdf_q4_2025",
+        schema_name="pnl",
+        expected=expected,
+        predicted=predicted,
+        schema_valid=True,
+        invariants=model.check_invariants(),
+    )
+    assert score.scalar_accuracy == 1.0
+    assert score.list_f1 == 1.0
+    assert score.invariant_pass_rate == 1.0
+    assert score.overall_score == 1.0
+
+
+class _MockMatrixClient:
+    """Returns exact expected JSON for OpenAI/Gemini and slightly imperfect JSON for Ollama."""
+
+    def __init__(self) -> None:
+        self.bank = json.loads((EXPECTED / "jan_2025_bank_statement.json").read_text())
+        self.bs = json.loads((EXPECTED / "fy2025_balance_sheet.json").read_text())
+        self.pnl = json.loads((EXPECTED / "q4_2025_pnl.json").read_text())
+
+    async def complete(self, model, messages, tools=None, response_format=None):
+        sys_text = str(messages[0]["content"]).lower()
+        if "bank_statement" in sys_text:
+            payload = json.loads(json.dumps(self.bank))
+        elif "balance_sheet" in sys_text:
+            payload = json.loads(json.dumps(self.bs))
+        else:
+            payload = json.loads(json.dumps(self.pnl))
+
+        # Introduce one deliberate error on ollama to test leaderboard ranking & diff rendering
+        if model.startswith("ollama/") and "net_income" in payload:
+            payload["net_income"] = "199.00"
+
+        return {
+            "content": json.dumps(payload),
+            "tool_calls": [],
+            "prompt_tokens": 300,
+            "completion_tokens": 150,
+            "cost_usd": 0.0 if model.startswith("ollama/") else 0.0004,
+        }
+
+
+@pytest.mark.asyncio
+async def test_benchmark_runner_and_web_ui(tmp_path: Path):
+    runs_dir = tmp_path / "runs"
+    cfg = BenchmarkConfig(
+        name="Unit Test Benchmark",
+        dataset_manifest=str(ROOT / "data" / "eval_set" / "manifest.json"),
+        prompts_dir=str(ROOT / "prompts"),
+        runs_dir=str(runs_dir),
+        models=["gemini/gemini-2.5-flash", "ollama/qwen2.5:14b"],
+        prompts=["v1_zero_shot"],
+        modes=["single_shot"],
+        pdf_modes=["text"],
+        use_cache=False,
+    )
+
+    run_result, run_dir = await run_benchmark(cfg, client=_MockMatrixClient(), save_outputs=True)
+    assert run_dir is not None
+    assert (run_dir / "results.json").exists()
+    assert (run_dir / "report.html").exists()
+    assert len(run_result.leaderboard) == 2
+    assert run_result.leaderboard[0].model == "gemini/gemini-2.5-flash"
+    assert run_result.leaderboard[0].overall_score == 1.0
+    assert run_result.leaderboard[1].overall_score < 1.0
+
+    # Verify FastAPI Web UI endpoints
+    app = create_app(runs_dir=runs_dir)
+    tc = TestClient(app)
+
+    home = tc.get("/")
+    assert home.status_code == 200
+    assert "fin-extract" in home.text
+
+    runs_resp = tc.get("/api/runs")
+    assert runs_resp.status_code == 200
+    runs_list = runs_resp.json()
+    assert len(runs_list) == 1
+    run_id = runs_list[0]["run_id"]
+
+    detail = tc.get(f"/api/runs/{run_id}")
+    assert detail.status_code == 200
+    assert detail.json()["run_id"] == run_id
+
+    report = tc.get(f"/api/runs/{run_id}/report")
+    assert report.status_code == 200
+    assert "Model × Prompt Leaderboard" in report.text
