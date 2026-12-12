@@ -159,3 +159,34 @@ async def test_single_unlabeled_file_benchmark(tmp_path: Path):
     assert run_result.leaderboard[0].model == "gemini/gemini-2.5-flash"
     assert run_result.leaderboard[0].overall_score == 1.0
     assert run_result.leaderboard[1].overall_score < 1.0
+    # Unlabeled records still populate Field / Expected / Predicted / Reason rows for UI
+    diffs = run_result.records[0].score.field_diffs
+    assert len(diffs) > 0
+    assert all(d.expected == "—" for d in diffs)
+    assert any(d.field == "net_income" and d.actual == "210.00" for d in diffs)
+
+
+def test_manifest_with_optional_expected(tmp_path: Path):
+    from fin_extract.evals.dataset import load_dataset
+
+    manifest = tmp_path / "manifest.json"
+    sample_pdf = ROOT / "data" / "eval_set" / "samples" / "q4_2025_pnl.pdf"
+    manifest.write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "id": "unlabeled_pnl",
+                        "name": "Unlabeled P&L",
+                        "schema": "pnl",
+                        "document": str(sample_pdf),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    cases = load_dataset(manifest)
+    assert len(cases) == 1
+    assert cases[0].expected_path == ""
+    assert cases[0].expected_data == {}

@@ -150,6 +150,9 @@ def generate_html_report(run: EvalRunResult, output_path: str | Path) -> Path:
             f"{'✓' if c.passed else '✗'} {html.escape(c.name)}</span>"
             for c in rec.score.invariants
         )
+        parsed_json = html.escape(
+            json.dumps(rec.extraction.parsed_data, indent=2)
+        ) if rec.extraction.parsed_data else ""
         trace_json = html.escape(
             json.dumps([t.model_dump() for t in rec.extraction.tool_calls], indent=2)
         )
@@ -180,6 +183,7 @@ def generate_html_report(run: EvalRunResult, output_path: str | Path) -> Path:
                   <thead><tr><th>List Field</th><th>Matched</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
                   <tbody>{''.join(list_rows) or '<tr><td colspan="5">No list fields</td></tr>'}</tbody>
                 </table>
+                {f'<details class="trace"><summary>Extracted JSON</summary><pre>{parsed_json}</pre></details>' if parsed_json else ''}
                 {f'<details class="trace"><summary>Tool-Call Trace ({len(rec.extraction.tool_calls)} calls)</summary><pre>{trace_json}</pre></details>' if rec.extraction.tool_calls else ''}
               </div>
             </details>

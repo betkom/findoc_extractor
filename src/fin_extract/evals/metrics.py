@@ -195,22 +195,48 @@ def score_extraction(
     field_diffs: list[FieldDiff] = []
     list_metrics: list[ListMetric] = []
 
-    for key, exp_val in expected.items():
-        act_val = pred.get(key)
-        if isinstance(exp_val, list):
-            pred_list = act_val if isinstance(act_val, list) else []
-            list_metrics.append(_score_list_field(key, exp_val, pred_list, tolerance))
-        else:
-            matched, reason = _compare_scalar(exp_val, act_val, tolerance)
-            field_diffs.append(
-                FieldDiff(
-                    field=key,
-                    expected=exp_val,
-                    actual=act_val,
-                    matched=matched,
-                    reason=reason,
+    if expected:
+        for key, exp_val in expected.items():
+            act_val = pred.get(key)
+            if isinstance(exp_val, list):
+                pred_list = act_val if isinstance(act_val, list) else []
+                list_metrics.append(_score_list_field(key, exp_val, pred_list, tolerance))
+            else:
+                matched, reason = _compare_scalar(exp_val, act_val, tolerance)
+                field_diffs.append(
+                    FieldDiff(
+                        field=key,
+                        expected=exp_val,
+                        actual=act_val,
+                        matched=matched,
+                        reason=reason,
+                    )
                 )
-            )
+    else:
+        # Unlabeled mode: populate Field / Expected / Predicted / Reason from predicted output
+        for key, act_val in pred.items():
+            if isinstance(act_val, list):
+                list_metrics.append(
+                    ListMetric(
+                        field=key,
+                        precision=1.0,
+                        recall=1.0,
+                        f1=1.0,
+                        matched_count=len(act_val),
+                        expected_count=0,
+                        predicted_count=len(act_val),
+                    )
+                )
+            else:
+                field_diffs.append(
+                    FieldDiff(
+                        field=key,
+                        expected="—",
+                        actual=act_val,
+                        matched=True,
+                        reason="extracted (no expected JSON)" if act_val is not None else "null (no expected JSON)",
+                    )
+                )
 
     scalar_accuracy = (
         sum(1 for d in field_diffs if d.matched) / len(field_diffs) if field_diffs else 1.0

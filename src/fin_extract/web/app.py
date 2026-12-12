@@ -248,6 +248,7 @@ function renderRecords() {
             <thead><tr><th>Field</th><th>Matched</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
             <tbody>${rec.score.list_metrics.map(m => `<tr><td>${esc(m.field)}</td><td>${m.matched_count}/${m.expected_count} (pred ${m.predicted_count})</td><td>${(m.precision*100).toFixed(1)}%</td><td>${(m.recall*100).toFixed(1)}%</td><td><strong>${(m.f1*100).toFixed(1)}%</strong></td></tr>`).join('')}</tbody>
           </table>` : ''}
+          ${rec.extraction.parsed_data ? `<details style="margin-top:10px;"><summary class="sub">Extracted JSON</summary><pre>${esc(JSON.stringify(rec.extraction.parsed_data, null, 2))}</pre></details>` : ''}
           ${rec.extraction.tool_calls.length ? `<details style="margin-top:10px;"><summary class="sub">Tool-Call Trace (${rec.extraction.tool_calls.length})</summary><pre>${esc(JSON.stringify(rec.extraction.tool_calls, null, 2))}</pre></details>` : ''}
         </div>
       </details>`;
