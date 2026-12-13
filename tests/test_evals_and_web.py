@@ -190,3 +190,65 @@ def test_manifest_with_optional_expected(tmp_path: Path):
     assert len(cases) == 1
     assert cases[0].expected_path == ""
     assert cases[0].expected_data == {}
+
+
+def test_hitl_validate_and_save_correction(tmp_path: Path):
+    from fin_extract.evals.dataset import load_dataset
+
+    runs_dir = tmp_path / "runs"
+    eval_dir = tmp_path / "eval_set"
+    eval_dir.mkdir(parents=True)
+    sample_pdf = ROOT / "data" / "eval_set" / "samples" / "q4_2025_pnl.pdf"
+    (eval_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "id": "unlabeled_pnl",
+                        "name": "Unlabeled P&L",
+                        "schema": "pnl",
+                        "document": str(sample_pdf),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    app = create_app(runs_dir=runs_dir, eval_dir=eval_dir)
+    tc = TestClient(app)
+
+    pnl_data = json.loads((EXPECTED / "q4_2025_pnl.json").read_text())
+
+    # 1. Live validation catches broken invariant
+    broken = dict(pnl_data, net_income="999.00")
+    v_res = tc.post("/api/validate", json={"schema_name": "pnl", "payload": broken})
+    assert v_res.status_code == 200
+    v_body = v_res.json()
+    assert v_body["valid"] is True
+    assert any(not c["passed"] for c in v_body["invariants"])
+
+    # 2. Save corrected payload as ground truth in eval_set
+    c_res = tc.post(
+        "/api/corrections",
+        json={
+            "case_id": "unlabeled_pnl",
+            "case_name": "Unlabeled P&L",
+            "schema_name": "pnl",
+            "document_path": str(sample_pdf),
+            "corrected_data": pnl_data,
+            "save_to_eval_set": True,
+        },
+    )
+    assert c_res.status_code == 200
+    c_body = c_res.json()
+    assert c_body["saved"] is True
+    assert c_body["manifest_updated"] is True
+    assert Path(c_body["correction_path"]).exists()
+    assert Path(c_body["expected_path"]).exists()
+    assert all(c["passed"] for c in c_body["invariants"])
+
+    # 3. Reloading manifest now includes the newly promoted expected JSON
+    reloaded = load_dataset(eval_dir / "manifest.json")
+    assert len(reloaded) == 1
+    assert reloaded[0].expected_data["net_income"] == "210.00"

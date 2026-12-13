@@ -204,12 +204,13 @@ def cmd_compare(
 @app.command("ui")
 def cmd_ui(
     runs_dir: Path = typer.Option(Path("runs"), "--runs-dir", help="Directory containing eval runs"),
+    eval_dir: Path = typer.Option(Path("data/eval_set"), "--eval-dir", help="Eval dataset directory for saving HITL ground truth"),
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host"),
     port: int = typer.Option(8000, "--port", help="Bind port"),
 ) -> None:
     """Launch the local FastAPI Web UI viewer for browsing eval runs and diffs."""
     console.print(f"[bold green]Starting fin-extract Web UI[/bold green] at http://{host}:{port}")
-    web_app = create_app(runs_dir=runs_dir)
+    web_app = create_app(runs_dir=runs_dir, eval_dir=eval_dir)
     uvicorn.run(web_app, host=host, port=port)
 
 
