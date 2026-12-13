@@ -7,8 +7,8 @@ runs_dir: "runs"
 # Tip: run `uv run fin-extract free-models --tools-only` to see live :free model IDs
 models:
   - "openrouter/meta/muse-ember-1.1:free"
-  - "openrouter/x-ai/grok-4.1-fast:free"
-  - "openrouter/google/gemma-4-26b-a4b-it:free"
+  - "openrouter/recursive/flint-v1.1:free"
+  - "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
 
 prompts:
   - "v1_zero_shot"
